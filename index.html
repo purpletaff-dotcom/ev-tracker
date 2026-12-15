@@ -404,7 +404,7 @@
 
     setSyncStatus('⏳ Pulling...', 'Fetching latest data from GitHub Gist...');
     try {
-      const res = await fetch(`https://github.com{gistId}`, {
+      const res = await fetch(`https://github.com{gistId}`+ gistId, {
         cache: 'no-store',
         headers: {
           'Authorization': `Bearer ${token}`,
@@ -447,7 +447,7 @@
         sessions,
         subs
       };
-      const res = await fetch(`https://github.com{gistId}`, {
+      const res = await fetch(`https://github.com{gistId}`+ gistId, {
         method: 'PATCH',
         headers: {
           'Authorization': `Bearer ${token}`,
