@@ -317,7 +317,7 @@
       <p style="font-size:0.85rem;color:var(--muted);margin-top:0;">
         Save your Excel sheet as <strong>CSV (Comma delimited)</strong> and upload it here. It automatically detects your header row (<code>Date,Location,Network,kWh,Cost...</code>).
       </p>
-      <input type="file" id="csv-file" accept=".csv" />
+      <input type="file" id="csv-file" accept=".csv, text/csv, application/vnd.ms-excel, text/plain" />
       <button onclick="importCSV()">Import CSV Rows</button>
     </div>
 
@@ -514,45 +514,75 @@
     saveEl.className = 'stat-val ' + (diff >= 0 ? 'pos' : 'neg');
   }
 
-  function importCSV() {
-    const file = document.getElementById('csv-file').files[0];
-    if (!file) return alert('Select a CSV file first.');
-    const reader = new FileReader();
-    reader.onload = function(e) {
-      const lines = e.target.result.split(/\r?\n/);
-      let headerIdx = lines.findIndex(l => l.startsWith('Date,Location,Network'));
-      if (headerIdx === -1) return alert('Could not find Date,Location,Network header row.');
+  function parseMoney(val) {
+  if (!val) return 0;
+  const cleaned = val.toString().replace(/[^0-9.-]/g, '');
+  return parseFloat(cleaned) || 0;
+}
 
-      let imported = 0;
-      for (let i = headerIdx + 1; i < lines.length; i++) {
-        const cols = lines[i].split(',');
-        if (!cols[0] || !/^\d{4}-\d{2}-\d{2}$/.test(cols[0].trim())) continue;
-        const recRaw = (cols[18] || '').trim().toLowerCase();
-        const claimVal = parseFloat(cols[8]) || 0;
-        const status = recRaw === 'true' ? 'Received' : (claimVal > 0 ? 'Waiting' : '');
-
-        sessions.push({
-          id: Date.now() + i,
-          date: cols[0].trim(),
-          location: (cols[1] || '').trim(),
-          network: (cols[2] || '').trim(),
-          kwh: parseFloat(cols[3]) || 0,
-          cost: parseFloat(cols[4]) || 0,
-          claim: claimVal,
-          miles: parseFloat(cols[13]) || parseFloat(cols[12]) || 0,
-          journey: (cols[16] || '').trim(),
-          status: status,
-          odo: parseFloat(cols[19]) || ''
-        });
-        imported++;
-      }
-      sessions.sort((a, b) => b.date.localeCompare(a.date));
-      persist();
-      renderAll();
-      alert(`Imported ${imported} charging rows!`);
-    };
-    reader.readAsText(file);
+function normalizeDate(raw) {
+  const s = (raw || '').trim();
+  // Convert UK DD/MM/YYYY to YYYY-MM-DD so sorting & <input type="date"> work
+  const ukMatch = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (ukMatch) {
+    return `${ukMatch[3]}-${ukMatch[2].padStart(2, '0')}-${ukMatch[1].padStart(2, '0')}`;
   }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  return null;
+}
+
+function importCSV() {
+  const file = document.getElementById('csv-file').files[0];
+  if (!file) return alert('Select a CSV file first.');
+
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    // Strip hidden UTF-8 BOM if Excel added one
+    const text = e.target.result.replace(/^\uFEFF/, '');
+    const lines = text.split(/\r?\n/);
+
+    let headerIdx = lines.findIndex(l => l.toLowerCase().includes('date,location,network'));
+    if (headerIdx === -1) return alert('Could not find Date,Location,Network header row.');
+
+    let imported = 0;
+    for (let i = headerIdx + 1; i < lines.length; i++) {
+      if (!lines[i].trim()) continue;
+      // Split CSV safely even if Journey Details contains a comma inside quotes
+      const cols = lines[i].match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g) 
+        ? lines[i].split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/) 
+        : lines[i].split(',');
+
+      const isoDate = normalizeDate(cols[0]);
+      if (!isoDate) continue;
+
+      const clean = (idx) => (cols[idx] || '').replace(/^"|"$/g, '').trim();
+      const recRaw = clean(18).toLowerCase();
+      const claimVal = parseMoney(clean(8));
+      const status = recRaw === 'true' ? 'Received' : (claimVal > 0 ? 'Waiting' : '');
+
+      sessions.push({
+        id: Date.now() + i,
+        date: isoDate,
+        location: clean(1) || 'Unknown',
+        network: clean(2) || 'Other',
+        kwh: parseMoney(clean(3)),
+        cost: parseMoney(clean(4)),
+        claim: claimVal,
+        miles: parseMoney(clean(13)) || parseMoney(clean(12)),
+        journey: clean(16),
+        status: status,
+        odo: parseMoney(clean(19)) || ''
+      });
+      imported++;
+    }
+
+    sessions.sort((a, b) => b.date.localeCompare(a.date));
+    persist();
+    renderAll();
+    alert(`Imported ${imported} charging rows!`);
+  };
+  reader.readAsText(file);
+}
 
   function exportCSV() {
     const header = 'Date,Location,Network,kWh,Cost,Cost per kWh,Claim Amount,Mileage Claimed,Journey Details,Received,Mileometer\n';
