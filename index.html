@@ -94,7 +94,10 @@
 
 <header>
   <h1>⚡ EV Charge & Claim</h1>
-  <span id="header-badge" style="font-size:0.8rem;color:var(--muted);">0 sessions</span>
+  <div style="text-align:right;">
+    <div id="header-badge" style="font-size:0.8rem;color:var(--muted);">0 sessions</div>
+    <div id="sync-badge" style="font-size:0.72rem;color:var(--muted);">Local only</div>
+  </div>
 </header>
 
 <div class="container">
@@ -310,8 +313,24 @@
     </div>
   </div>
 
-  <!-- TAB 4: IMPORT / EXPORT -->
+  <!-- TAB 4: IMPORT / EXPORT & CLOUD SYNC -->
   <div id="tab-data" class="tab-content">
+    <div class="card">
+      <h2>☁️ GitHub Gist Cloud Sync</h2>
+      <p style="font-size:0.85rem;color:var(--muted);margin-top:0;">
+        Enter your private Gist ID and Fine-Grained Token once on your iPhone and once on your iPad to sync sessions automatically.
+      </p>
+      <label>Gist ID</label>
+      <input type="text" id="sync-gist-id" placeholder="e.g. a1b2c3d4e5f6g7h8i9j0..." />
+      <label>GitHub Token (Gists Read/Write)</label>
+      <input type="password" id="sync-token" placeholder="github_pat_..." />
+      <div class="grid-2">
+        <button onclick="saveSyncSettings()">Save & Pull</button>
+        <button class="secondary" onclick="pushToGist()">Push Local to Cloud</button>
+      </div>
+      <div id="sync-status-detail" style="margin-top:10px;font-size:0.82rem;color:var(--muted);"></div>
+    </div>
+
     <div class="card">
       <h2>Import Your Excel CSV</h2>
       <p style="font-size:0.85rem;color:var(--muted);margin-top:0;">
@@ -337,7 +356,7 @@
   <button class="active" onclick="switchTab('log', this)">➕ Log</button>
   <button onclick="switchTab('dash', this)">📊 Summary</button>
   <button onclick="switchTab('calc', this)">🧮 Calc & Subs</button>
-  <button onclick="switchTab('data', this)">📁 Excel CSV</button>
+  <button onclick="switchTab('data', this)">☁️ Sync & CSV</button>
 </nav>
 
 <script>
@@ -347,10 +366,108 @@
     "Evolt": 0.40, "Instavolt": 0.55, "Office": 0, "Ashbourne hotel": 0, "Yard": 0
   };
 
+  const GIST_FILENAME = 'ev-tracker-data.json';
   let sessions = JSON.parse(localStorage.getItem('ev_sessions') || '[]');
   let subs = JSON.parse(localStorage.getItem('ev_subs') || '[]');
 
   document.getElementById('in-date').valueAsDate = new Date();
+  document.getElementById('sync-gist-id').value = localStorage.getItem('ev_gist_id') || '';
+  document.getElementById('sync-token').value = localStorage.getItem('ev_github_token') || '';
+
+  function setSyncStatus(shortText, detailText, isError = false) {
+    const badge = document.getElementById('sync-badge');
+    const detail = document.getElementById('sync-status-detail');
+    badge.textContent = shortText;
+    badge.style.color = isError ? 'var(--danger)' : 'var(--accent)';
+    if (detail && detailText) {
+      detail.textContent = detailText;
+      detail.style.color = isError ? 'var(--danger)' : 'var(--muted)';
+    }
+  }
+
+  function saveSyncSettings() {
+    const gistId = document.getElementById('sync-gist-id').value.trim();
+    const token = document.getElementById('sync-token').value.trim();
+    localStorage.setItem('ev_gist_id', gistId);
+    localStorage.setItem('ev_github_token', token);
+    if (gistId && token) {
+      pullFromGist();
+    } else {
+      setSyncStatus('Local only', 'Sync disabled (enter both Gist ID and Token to enable).');
+    }
+  }
+
+  async function pullFromGist() {
+    const gistId = localStorage.getItem('ev_gist_id');
+    const token = localStorage.getItem('ev_github_token');
+    if (!gistId || !token) return;
+
+    setSyncStatus('⏳ Pulling...', 'Fetching latest data from GitHub Gist...');
+    try {
+      const res = await fetch(`https://github.com{gistId}`, {
+        cache: 'no-store',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Accept': 'application/vnd.github+json'
+        }
+      });
+      if (!res.ok) throw new Error(`GitHub returned HTTP ${res.status}`);
+      const gist = await res.json();
+
+      // Use our named file, or fall back to the first file in the Gist if you named it differently
+      const fileObj = gist.files[GIST_FILENAME] || Object.values(gist.files)[0];
+      if (fileObj && fileObj.content) {
+        const parsed = JSON.parse(fileObj.content);
+        if (Array.isArray(parsed.sessions)) {
+          sessions = parsed.sessions;
+          subs = Array.isArray(parsed.subs) ? parsed.subs : [];
+          localStorage.setItem('ev_sessions', JSON.stringify(sessions));
+          localStorage.setItem('ev_subs', JSON.stringify(subs));
+          renderAll();
+          setSyncStatus('☁️ Synced', `Last pulled at ${new Date().toLocaleTimeString()}`);
+        } else {
+          // Gist exists but is empty/new ({}), push current local data up
+          await pushToGist();
+        }
+      }
+    } catch (err) {
+      setSyncStatus('⚠️ Sync error', `Pull failed: ${err.message}`, true);
+    }
+  }
+
+  async function pushToGist() {
+    const gistId = localStorage.getItem('ev_gist_id');
+    const token = localStorage.getItem('ev_github_token');
+    if (!gistId || !token) return;
+
+    setSyncStatus('⏳ Saving...', 'Uploading changes to GitHub Gist...');
+    try {
+      const payload = {
+        updatedAt: new Date().toISOString(),
+        sessions,
+        subs
+      };
+      const res = await fetch(`https://github.com{gistId}`, {
+        method: 'PATCH',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Accept': 'application/vnd.github+json',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          files: {
+            [GIST_FILENAME]: {
+              content: JSON.stringify(payload, null, 2)
+            }
+          }
+        })
+      });
+      if (!res.ok) throw new Error(`GitHub returned HTTP ${res.status}`);
+      setSyncStatus('☁️ Synced', `Last saved at ${new Date().toLocaleTimeString()}`);
+    } catch (err) {
+      setSyncStatus('⚠️ Offline/Error', `Saved locally, cloud push failed: ${err.message}`, true);
+    }
+  }
 
   function switchTab(name, btn) {
     document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
@@ -423,12 +540,12 @@
   function persist() {
     localStorage.setItem('ev_sessions', JSON.stringify(sessions));
     localStorage.setItem('ev_subs', JSON.stringify(subs));
+    pushToGist();
   }
 
   function renderAll() {
     document.getElementById('header-badge').textContent = `${sessions.length} sessions`;
 
-    // Recent list
     const recentEl = document.getElementById('recent-list');
     recentEl.innerHTML = sessions.slice(0, 20).map(s => {
       const rate = s.kwh > 0 ? (s.cost / s.kwh).toFixed(2) : '0.00';
@@ -451,7 +568,6 @@
         </div>`;
     }).join('') || '<p style="color:var(--muted);font-size:0.85rem;">No sessions logged yet.</p>';
 
-    // Totals & Network aggregation
     let totKwh = 0, totChargeCost = 0, totClaimRec = 0, totClaimWait = 0;
     const byNet = {};
 
@@ -515,74 +631,71 @@
   }
 
   function parseMoney(val) {
-  if (!val) return 0;
-  const cleaned = val.toString().replace(/[^0-9.-]/g, '');
-  return parseFloat(cleaned) || 0;
-}
-
-function normalizeDate(raw) {
-  const s = (raw || '').trim();
-  // Convert UK DD/MM/YYYY to YYYY-MM-DD so sorting & <input type="date"> work
-  const ukMatch = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (ukMatch) {
-    return `${ukMatch[3]}-${ukMatch[2].padStart(2, '0')}-${ukMatch[1].padStart(2, '0')}`;
+    if (!val) return 0;
+    const cleaned = val.toString().replace(/[^0-9.-]/g, '');
+    return parseFloat(cleaned) || 0;
   }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-  return null;
-}
 
-function importCSV() {
-  const file = document.getElementById('csv-file').files[0];
-  if (!file) return alert('Select a CSV file first.');
-
-  const reader = new FileReader();
-  reader.onload = function(e) {
-    // Strip hidden UTF-8 BOM if Excel added one
-    const text = e.target.result.replace(/^\uFEFF/, '');
-    const lines = text.split(/\r?\n/);
-
-    let headerIdx = lines.findIndex(l => l.toLowerCase().includes('date,location,network'));
-    if (headerIdx === -1) return alert('Could not find Date,Location,Network header row.');
-
-    let imported = 0;
-    for (let i = headerIdx + 1; i < lines.length; i++) {
-      if (!lines[i].trim()) continue;
-      // Split CSV safely even if Journey Details contains a comma inside quotes
-      const cols = lines[i].match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g) 
-        ? lines[i].split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/) 
-        : lines[i].split(',');
-
-      const isoDate = normalizeDate(cols[0]);
-      if (!isoDate) continue;
-
-      const clean = (idx) => (cols[idx] || '').replace(/^"|"$/g, '').trim();
-      const recRaw = clean(18).toLowerCase();
-      const claimVal = parseMoney(clean(8));
-      const status = recRaw === 'true' ? 'Received' : (claimVal > 0 ? 'Waiting' : '');
-
-      sessions.push({
-        id: Date.now() + i,
-        date: isoDate,
-        location: clean(1) || 'Unknown',
-        network: clean(2) || 'Other',
-        kwh: parseMoney(clean(3)),
-        cost: parseMoney(clean(4)),
-        claim: claimVal,
-        miles: parseMoney(clean(13)) || parseMoney(clean(12)),
-        journey: clean(16),
-        status: status,
-        odo: parseMoney(clean(19)) || ''
-      });
-      imported++;
+  function normalizeDate(raw) {
+    const s = (raw || '').trim();
+    const ukMatch = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (ukMatch) {
+      return `${ukMatch[3]}-${ukMatch[2].padStart(2, '0')}-${ukMatch[1].padStart(2, '0')}`;
     }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    return null;
+  }
 
-    sessions.sort((a, b) => b.date.localeCompare(a.date));
-    persist();
-    renderAll();
-    alert(`Imported ${imported} charging rows!`);
-  };
-  reader.readAsText(file);
-}
+  function importCSV() {
+    const file = document.getElementById('csv-file').files[0];
+    if (!file) return alert('Select a CSV file first.');
+
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      const text = e.target.result.replace(/^\uFEFF/, '');
+      const lines = text.split(/\r?\n/);
+
+      let headerIdx = lines.findIndex(l => l.toLowerCase().includes('date,location,network'));
+      if (headerIdx === -1) return alert('Could not find Date,Location,Network header row.');
+
+      let imported = 0;
+      for (let i = headerIdx + 1; i < lines.length; i++) {
+        if (!lines[i].trim()) continue;
+        const cols = lines[i].match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g) 
+          ? lines[i].split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/) 
+          : lines[i].split(',');
+
+        const isoDate = normalizeDate(cols[0]);
+        if (!isoDate) continue;
+
+        const clean = (idx) => (cols[idx] || '').replace(/^"|"$/g, '').trim();
+        const recRaw = clean(18).toLowerCase();
+        const claimVal = parseMoney(clean(8));
+        const status = recRaw === 'true' ? 'Received' : (claimVal > 0 ? 'Waiting' : '');
+
+        sessions.push({
+          id: Date.now() + i,
+          date: isoDate,
+          location: clean(1) || 'Unknown',
+          network: clean(2) || 'Other',
+          kwh: parseMoney(clean(3)),
+          cost: parseMoney(clean(4)),
+          claim: claimVal,
+          miles: parseMoney(clean(13)) || parseMoney(clean(12)),
+          journey: clean(16),
+          status: status,
+          odo: parseMoney(clean(19)) || ''
+        });
+        imported++;
+      }
+
+      sessions.sort((a, b) => b.date.localeCompare(a.date));
+      persist();
+      renderAll();
+      alert(`Imported ${imported} charging rows!`);
+    };
+    reader.readAsText(file);
+  }
 
   function exportCSV() {
     const header = 'Date,Location,Network,kWh,Cost,Cost per kWh,Claim Amount,Mileage Claimed,Journey Details,Received,Mileometer\n';
@@ -609,8 +722,14 @@ function importCSV() {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 
+  // Automatically pull latest cloud data when app opens or returns from background
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') pullFromGist();
+  });
+
   runCalc();
   renderAll();
+  pullFromGist();
 </script>
 </body>
 </html>
