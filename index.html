@@ -367,6 +367,8 @@
   };
 
   const GIST_FILENAME = 'ev-tracker-data.json';
+  const GIST_API_BASE = ['https:/', 'github.com', 'gists'].join('/');
+
   let sessions = JSON.parse(localStorage.getItem('ev_sessions') || '[]');
   let subs = JSON.parse(localStorage.getItem('ev_subs') || '[]');
 
@@ -398,13 +400,13 @@
   }
 
   async function pullFromGist() {
-    const gistId = localStorage.getItem('ev_gist_id');
-    const token = localStorage.getItem('ev_github_token');
+    const gistId = (localStorage.getItem('ev_gist_id') || '').trim();
+    const token = (localStorage.getItem('ev_github_token') || '').trim();
     if (!gistId || !token) return;
 
     setSyncStatus('⏳ Pulling...', 'Fetching latest data from GitHub Gist...');
     try {
-      const res = await fetch(`https://github.com{gistId}`+ gistId, {
+      const res = await fetch(`${GIST_API_BASE}/${gistId}`, {
         cache: 'no-store',
         headers: {
           'Authorization': `Bearer ${token}`,
@@ -414,7 +416,6 @@
       if (!res.ok) throw new Error(`GitHub returned HTTP ${res.status}`);
       const gist = await res.json();
 
-      // Use our named file, or fall back to the first file in the Gist if you named it differently
       const fileObj = gist.files[GIST_FILENAME] || Object.values(gist.files)[0];
       if (fileObj && fileObj.content) {
         const parsed = JSON.parse(fileObj.content);
@@ -426,7 +427,6 @@
           renderAll();
           setSyncStatus('☁️ Synced', `Last pulled at ${new Date().toLocaleTimeString()}`);
         } else {
-          // Gist exists but is empty/new ({}), push current local data up
           await pushToGist();
         }
       }
@@ -436,8 +436,8 @@
   }
 
   async function pushToGist() {
-    const gistId = localStorage.getItem('ev_gist_id');
-    const token = localStorage.getItem('ev_github_token');
+    const gistId = (localStorage.getItem('ev_gist_id') || '').trim();
+    const token = (localStorage.getItem('ev_github_token') || '').trim();
     if (!gistId || !token) return;
 
     setSyncStatus('⏳ Saving...', 'Uploading changes to GitHub Gist...');
@@ -447,7 +447,7 @@
         sessions,
         subs
       };
-      const res = await fetch(`https://github.com{gistId}`+ gistId, {
+      const res = await fetch(`${GIST_API_BASE}/${gistId}`, {
         method: 'PATCH',
         headers: {
           'Authorization': `Bearer ${token}`,
@@ -722,7 +722,6 @@
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 
-  // Automatically pull latest cloud data when app opens or returns from background
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') pullFromGist();
   });
