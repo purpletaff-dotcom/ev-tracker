@@ -436,38 +436,49 @@
   }
 
   async function pushToGist() {
-    const gistId = (localStorage.getItem('ev_gist_id') || '').trim();
-    const token = (localStorage.getItem('ev_github_token') || '').trim();
-    if (!gistId || !token) return;
-
-    setSyncStatus('⏳ Saving...', 'Uploading changes to GitHub Gist...');
-    try {
-      const payload = {
-        updatedAt: new Date().toISOString(),
-        sessions,
-        subs
-      };
-      const res = await fetch(`${GIST_API_BASE}/${gistId}`, {
-        method: 'PATCH',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Accept': 'application/vnd.github+json',
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          files: {
-            [GIST_FILENAME]: {
-              content: JSON.stringify(payload, null, 2)
-            }
-          }
-        })
-      });
-      if (!res.ok) throw new Error(`GitHub returned HTTP ${res.status}`);
-      setSyncStatus('☁️ Synced', `Last saved at ${new Date().toLocaleTimeString()}`);
-    } catch (err) {
-      setSyncStatus('⚠️ Offline/Error', `Saved locally, cloud push failed: ${err.message}`, true);
-    }
+  const gistId = (localStorage.getItem('ev_gist_id') || '').trim();
+  const token = (localStorage.getItem('ev_github_token') || '').trim();
+  if (!gistId || !token) {
+    setSyncStatus('Local only', 'Missing Gist ID or Token.', true);
+    return;
   }
+
+  // Build URL cleanly: https + :// + api. + github + .com + /gists/ + gistId
+  const targetUrl = ['https', '://', 'api.', 'github', '.com', '/gists/', gistId].join('');
+  setSyncStatus('⏳ Saving...', 'Connecting to: ' + targetUrl);
+
+  try {
+    const payload = {
+      updatedAt: new Date().toISOString(),
+      sessions,
+      subs
+    };
+    const res = await fetch(targetUrl, {
+      method: 'PATCH',
+      headers: {
+        'Authorization': 'token ' + token,
+        'Accept': 'application/vnd.github+json',
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        files: {
+          [GIST_FILENAME]: {
+            content: JSON.stringify(payload, null, 2)
+          }
+        }
+      })
+    });
+
+    const responseText = await res.text();
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${responseText}`);
+    }
+    setSyncStatus('☁️ Synced', `Last saved at ${new Date().toLocaleTimeString()}`);
+  } catch (err) {
+    setSyncStatus('⚠️ Error', `URL: ${targetUrl} | Error: ${err.message}`, true);
+  }
+}
+
 
   function switchTab(name, btn) {
     document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
