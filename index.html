@@ -70,7 +70,7 @@
     }
     nav.bottom-nav button {
       flex: 1; margin: 0; border-radius: 0; background: transparent; color: var(--muted);
-      font-size: 0.72rem; padding: 10px 4px; font-weight: 600;
+      font-size: 0.7rem; padding: 10px 2px; font-weight: 600;
     }
     nav.bottom-nav button.active { color: var(--accent); border-top: 2px solid var(--accent); }
 
@@ -313,7 +313,91 @@
     </div>
   </div>
 
-  <!-- TAB 4: IMPORT / EXPORT & CLOUD SYNC -->
+  <!-- TAB 4: INTERROGATE DATA -->
+  <div id="tab-query" class="tab-content">
+    <div class="card">
+      <h2>🔍 Interrogate Charging Data</h2>
+      <label>Search Location, Journey, or Keyword</label>
+      <input type="text" id="q-text" placeholder="e.g. Southampton, Plymouth, 53750..." oninput="runQuery()" />
+
+      <div class="grid-2">
+        <div>
+          <label>Network</label>
+          <select id="q-net" onchange="runQuery()">
+            <option value="">All Networks</option>
+            <option value="Home">Home</option>
+            <option value="Ionity">Ionity</option>
+            <option value="Tesla">Tesla</option>
+            <option value="Clenergy EV">Clenergy EV</option>
+            <option value="BE.EV">BE.EV</option>
+            <option value="Monta">Monta</option>
+            <option value="Connected Kerb">Connected Kerb</option>
+            <option value="Drax">Drax</option>
+            <option value="Evolt">Evolt</option>
+            <option value="Instavolt">Instavolt</option>
+            <option value="Office">Office</option>
+            <option value="Ashbourne hotel">Ashbourne hotel</option>
+            <option value="Yard">Yard</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+        <div>
+          <label>Claim Status</label>
+          <select id="q-status" onchange="runQuery()">
+            <option value="">All Statuses</option>
+            <option value="Received">Received</option>
+            <option value="Waiting">Waiting</option>
+            <option value="Unclaimed">No Claim</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <label>From Date</label>
+          <input type="date" id="q-from" onchange="runQuery()" />
+        </div>
+        <div>
+          <label>To Date</label>
+          <input type="date" id="q-to" onchange="runQuery()" />
+        </div>
+      </div>
+
+      <div class="row-inline" style="margin-top:10px;">
+        <button class="secondary" style="margin-top:0;" onclick="resetQuery()">Reset Filters</button>
+        <button class="secondary" style="margin-top:0;" onclick="exportFilteredCSV()">Export Results</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Filtered Totals (<span id="q-count">0</span> matches)</h2>
+      <div class="grid-2">
+        <div class="stat-box">
+          <div class="stat-label">Energy</div>
+          <div class="stat-val" id="q-kwh">0 kWh</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Total Cost</div>
+          <div class="stat-val" id="q-cost">£0.00</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Avg £/kWh</div>
+          <div class="stat-val" id="q-avg">£0.000</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Claims Total</div>
+          <div class="stat-val pos" id="q-claim">£0.00</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Matching Sessions</h2>
+      <div id="q-results"></div>
+    </div>
+  </div>
+
+  <!-- TAB 5: IMPORT / EXPORT & CLOUD SYNC -->
   <div id="tab-data" class="tab-content">
     <div class="card">
       <h2>☁️ GitHub Gist Cloud Sync</h2>
@@ -355,8 +439,9 @@
 <nav class="bottom-nav">
   <button class="active" onclick="switchTab('log', this)">➕ Log</button>
   <button onclick="switchTab('dash', this)">📊 Summary</button>
-  <button onclick="switchTab('calc', this)">🧮 Calc & Subs</button>
-  <button onclick="switchTab('data', this)">☁️ Sync & CSV</button>
+  <button onclick="switchTab('calc', this)">🧮 Calc</button>
+  <button onclick="switchTab('query', this)">🔍 Query</button>
+  <button onclick="switchTab('data', this)">☁️ Sync</button>
 </nav>
 
 <script>
@@ -371,6 +456,7 @@
 
   let sessions = JSON.parse(localStorage.getItem('ev_sessions') || '[]');
   let subs = JSON.parse(localStorage.getItem('ev_subs') || '[]');
+  let filteredSessions = [];
 
   document.getElementById('in-date').valueAsDate = new Date();
   document.getElementById('sync-gist-id').value = localStorage.getItem('ev_gist_id') || '';
@@ -436,49 +522,47 @@
   }
 
   async function pushToGist() {
-  const gistId = (localStorage.getItem('ev_gist_id') || '').trim();
-  const token = (localStorage.getItem('ev_github_token') || '').trim();
-  if (!gistId || !token) {
-    setSyncStatus('Local only', 'Missing Gist ID or Token.', true);
-    return;
-  }
-
-  // Build URL cleanly: https + :// + api. + github + .com + /gists/ + gistId
-  const targetUrl = ['https', '://', 'api.', 'github', '.com', '/gists/', gistId].join('');
-  setSyncStatus('⏳ Saving...', 'Connecting to: ' + targetUrl);
-
-  try {
-    const payload = {
-      updatedAt: new Date().toISOString(),
-      sessions,
-      subs
-    };
-    const res = await fetch(targetUrl, {
-      method: 'PATCH',
-      headers: {
-        'Authorization': 'token ' + token,
-        'Accept': 'application/vnd.github+json',
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        files: {
-          [GIST_FILENAME]: {
-            content: JSON.stringify(payload, null, 2)
-          }
-        }
-      })
-    });
-
-    const responseText = await res.text();
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}: ${responseText}`);
+    const gistId = (localStorage.getItem('ev_gist_id') || '').trim();
+    const token = (localStorage.getItem('ev_github_token') || '').trim();
+    if (!gistId || !token) {
+      setSyncStatus('Local only', 'Missing Gist ID or Token.', true);
+      return;
     }
-    setSyncStatus('☁️ Synced', `Last saved at ${new Date().toLocaleTimeString()}`);
-  } catch (err) {
-    setSyncStatus('⚠️ Error', `URL: ${targetUrl} | Error: ${err.message}`, true);
-  }
-}
 
+    const targetUrl = ['https', '://', 'api.', 'github', '.com', '/gists/', gistId].join('');
+    setSyncStatus('⏳ Saving...', 'Connecting to: ' + targetUrl);
+
+    try {
+      const payload = {
+        updatedAt: new Date().toISOString(),
+        sessions,
+        subs
+      };
+      const res = await fetch(targetUrl, {
+        method: 'PATCH',
+        headers: {
+          'Authorization': 'token ' + token,
+          'Accept': 'application/vnd.github+json',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          files: {
+            [GIST_FILENAME]: {
+              content: JSON.stringify(payload, null, 2)
+            }
+          }
+        })
+      });
+
+      const responseText = await res.text();
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}: ${responseText}`);
+      }
+      setSyncStatus('☁️ Synced', `Last saved at ${new Date().toLocaleTimeString()}`);
+    } catch (err) {
+      setSyncStatus('⚠️ Error', `URL: ${targetUrl} | Error: ${err.message}`, true);
+    }
+  }
 
   function switchTab(name, btn) {
     document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
@@ -616,6 +700,87 @@
       </tr>`).join('');
 
     document.getElementById('sub-list').innerHTML = `Total Subscriptions Logged: <strong>£${totSubCost.toFixed(2)}</strong> (${subs.length} entries)`;
+    runQuery();
+  }
+
+  function runQuery() {
+    const qText = (document.getElementById('q-text')?.value || '').toLowerCase().trim();
+    const qNet = document.getElementById('q-net')?.value || '';
+    const qStatus = document.getElementById('q-status')?.value || '';
+    const qFrom = document.getElementById('q-from')?.value || '';
+    const qTo = document.getElementById('q-to')?.value || '';
+
+    filteredSessions = sessions.filter(s => {
+      if (qNet && s.network !== qNet) return false;
+      if (qFrom && s.date < qFrom) return false;
+      if (qTo && s.date > qTo) return false;
+
+      if (qStatus === 'Received' && s.status !== 'Received') return false;
+      if (qStatus === 'Waiting' && !(s.status !== 'Received' && s.claim > 0)) return false;
+      if (qStatus === 'Unclaimed' && s.claim > 0) return false;
+
+      if (qText) {
+        const hay = `${s.location} ${s.network} ${s.journey || ''} ${s.odo || ''} ${s.date}`.toLowerCase();
+        if (!hay.includes(qText)) return false;
+      }
+      return true;
+    });
+
+    let kwh = 0, cost = 0, claim = 0;
+    filteredSessions.forEach(s => {
+      kwh += s.kwh;
+      cost += s.cost;
+      claim += s.claim;
+    });
+
+    document.getElementById('q-count').textContent = filteredSessions.length;
+    document.getElementById('q-kwh').textContent = `${kwh.toFixed(1)} kWh`;
+    document.getElementById('q-cost').textContent = `£${cost.toFixed(2)}`;
+    document.getElementById('q-avg').textContent = kwh > 0 ? `£${(cost / kwh).toFixed(3)}` : '£0.000';
+    document.getElementById('q-claim').textContent = `£${claim.toFixed(2)}`;
+
+    const listEl = document.getElementById('q-results');
+    listEl.innerHTML = filteredSessions.map(s => {
+      const rate = s.kwh > 0 ? (s.cost / s.kwh).toFixed(2) : '0.00';
+      const badge = s.status === 'Received'
+        ? `<span class="badge received">Claimed £${s.claim.toFixed(2)}</span>`
+        : s.claim > 0 ? `<span class="badge waiting">Waiting £${s.claim.toFixed(2)}</span>` : '';
+      return `
+        <div class="log-item">
+          <div>
+            <div><strong>${s.location}</strong> <span class="badge">${s.network}</span> ${badge}</div>
+            <div style="font-size:0.8rem;color:var(--muted);margin-top:3px;">
+              ${s.date} • ${s.kwh.toFixed(2)} kWh @ £${rate}/kWh ${s.odo ? '• ' + s.odo + ' mi' : ''}
+            </div>
+            ${s.journey ? `<div style="font-size:0.76rem;color:var(--blue);margin-top:2px;">${s.journey}</div>` : ''}
+          </div>
+          <div style="font-weight:700;">£${s.cost.toFixed(2)}</div>
+        </div>`;
+    }).join('') || '<p style="color:var(--muted);font-size:0.85rem;">No matching sessions found.</p>';
+  }
+
+  function resetQuery() {
+    document.getElementById('q-text').value = '';
+    document.getElementById('q-net').value = '';
+    document.getElementById('q-status').value = '';
+    document.getElementById('q-from').value = '';
+    document.getElementById('q-to').value = '';
+    runQuery();
+  }
+
+  function exportFilteredCSV() {
+    if (!filteredSessions.length) return alert('No matching rows to export.');
+    const header = 'Date,Location,Network,kWh,Cost,Cost per kWh,Claim Amount,Mileage Claimed,Journey Details,Received,Mileometer\n';
+    const rows = filteredSessions.map(s => {
+      const rate = s.kwh > 0 ? (s.cost / s.kwh).toFixed(4) : 0;
+      const rec = s.status === 'Received' ? 'True' : (s.claim > 0 ? 'False' : '');
+      return [s.date, s.location, s.network, s.kwh, s.cost, rate, s.claim, s.miles, `"${s.journey || ''}"`, rec, s.odo].join(',');
+    }).join('\n');
+    const blob = new Blob([header + rows], { type: 'text/csv' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `ev-filtered-${new Date().toISOString().slice(0,10)}.csv`;
+    a.click();
   }
 
   function runCalc() {
