@@ -48,9 +48,10 @@
     label { display: block; font-size: 0.8rem; color: var(--muted); margin: 10px 0 4px; }
     input, select, textarea {
       width: 100%; padding: 11px; border-radius: 10px; border: 1px solid var(--border);
-      background: var(--bg); color: var(--text); font-size: 16px; /* prevents iOS zoom */
+      background: var(--bg); color: var(--text); font-size: 16px;
     }
     .row-inline { display: flex; gap: 8px; align-items: center; }
+    .preset-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
     button {
       width: 100%; padding: 13px; border-radius: 10px; border: none;
       background: var(--accent); color: #052e16; font-weight: 700; font-size: 1rem;
@@ -60,6 +61,8 @@
     button.secondary { background: var(--card-alt); color: var(--text); font-weight: 600; }
     button.danger { background: rgba(239,68,68,0.15); color: var(--danger); padding: 6px 10px; width: auto; margin: 0; font-size: 0.8rem; }
     button.icon-btn { background: var(--card-alt); color: var(--text); padding: 6px 10px; width: auto; margin: 0; font-size: 0.8rem; font-weight: 600; }
+    button.paid-btn { background: rgba(16,185,129,0.2); color: var(--accent); padding: 6px 9px; width: auto; margin: 0; font-size: 0.75rem; font-weight: 700; }
+    button.chip-btn { background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 6px 10px; width: auto; margin: 0; font-size: 0.75rem; font-weight: 600; border-radius: 8px; }
 
     .tab-content { display: none; }
     .tab-content.active { display: block; }
@@ -295,23 +298,28 @@
     </div>
 
     <div class="card">
-      <h2>Log Monthly Subscription</h2>
+      <h2 id="sub-heading">Log Monthly Subscription</h2>
       <div class="grid-2">
         <div>
+          <label>Date</label>
+          <input type="date" id="sub-date" />
+        </div>
+        <div>
           <label>Network</label>
-          <select id="sub-net">
+          <select id="sub-net" onchange="applyDefaultSubCost()">
             <option value="Ionity">Ionity (£10.50)</option>
             <option value="Tesla">Tesla (£9.99)</option>
             <option value="BE.EV">BE.EV (£9.99)</option>
+            <option value="Other">Other</option>
           </select>
         </div>
-        <div>
-          <label>Amount (£)</label>
-          <input type="number" step="0.01" id="sub-cost" value="10.50" />
-        </div>
       </div>
-      <button class="secondary" onclick="addSub()">Add Subscription Charge</button>
-      <div id="sub-list" style="margin-top:10px;font-size:0.85rem;color:var(--muted);"></div>
+      <label>Amount (£)</label>
+      <input type="number" step="0.01" id="sub-cost" value="10.50" />
+      <button id="btn-save-sub" class="secondary" onclick="saveSub()">Add Subscription Charge</button>
+      <button id="btn-cancel-sub" class="secondary" style="display:none;margin-top:8px;" onclick="cancelEditSub()">Cancel Edit</button>
+      <div id="sub-summary" style="margin-top:12px;font-size:0.85rem;color:var(--muted);"></div>
+      <div id="sub-list" style="margin-top:8px;"></div>
     </div>
   </div>
 
@@ -319,6 +327,14 @@
   <div id="tab-query" class="tab-content">
     <div class="card">
       <h2>🔍 Interrogate Charging Data</h2>
+
+      <div class="preset-row">
+        <button class="chip-btn" onclick="applyPreset('this-month')">This Month</button>
+        <button class="chip-btn" onclick="applyPreset('last-month')">Last Month</button>
+        <button class="chip-btn" onclick="applyPreset('tax-year')">UK Tax Year</button>
+        <button class="chip-btn" onclick="applyPreset('waiting')">Waiting Claims</button>
+      </div>
+
       <label>Search Location, Journey, or Keyword</label>
       <input type="text" id="q-text" placeholder="e.g. Southampton, Plymouth, 53750..." oninput="runQuery()" />
 
@@ -453,6 +469,10 @@
     "Evolt": 0.40, "Instavolt": 0.55, "Office": 0, "Ashbourne hotel": 0, "Yard": 0
   };
 
+  const DEFAULT_SUBS = {
+    "Ionity": 10.50, "Tesla": 9.99, "BE.EV": 9.99
+  };
+
   const GIST_FILENAME = 'ev-tracker-data.json';
   const GIST_API_BASE = 'https://' + 'api.' + 'github.com' + '/gists';
 
@@ -460,8 +480,10 @@
   let subs = JSON.parse(localStorage.getItem('ev_subs') || '[]');
   let filteredSessions = [];
   let editingId = null;
+  let editingSubId = null;
 
   document.getElementById('in-date').valueAsDate = new Date();
+  document.getElementById('sub-date').valueAsDate = new Date();
   document.getElementById('sync-gist-id').value = localStorage.getItem('ev_gist_id') || '';
   document.getElementById('sync-token').value = localStorage.getItem('ev_github_token') || '';
 
@@ -596,6 +618,14 @@
     if (kwh > 0) document.getElementById('in-rate').value = (cost / kwh).toFixed(3);
   }
 
+  function markClaimReceived(id) {
+    const idx = sessions.findIndex(s => s.id === id);
+    if (idx === -1) return;
+    sessions[idx].status = 'Received';
+    persist();
+    renderAll();
+  }
+
   function editSession(id) {
     const s = sessions.find(item => item.id === id);
     if (!s) return;
@@ -678,11 +708,58 @@
     renderAll();
   }
 
-  function addSub() {
+  function applyDefaultSubCost() {
     const net = document.getElementById('sub-net').value;
+    if (DEFAULT_SUBS[net] !== undefined) {
+      document.getElementById('sub-cost').value = DEFAULT_SUBS[net].toFixed(2);
+    }
+  }
+
+  function editSub(id) {
+    const sub = subs.find(item => item.id === id);
+    if (!sub) return;
+    editingSubId = id;
+    document.getElementById('sub-date').value = sub.date || '';
+    document.getElementById('sub-net').value = sub.network || 'Ionity';
+    document.getElementById('sub-cost').value = sub.cost || 0;
+    document.getElementById('sub-heading').textContent = '✏️ Edit Subscription';
+    document.getElementById('btn-save-sub').textContent = 'Update Subscription';
+    document.getElementById('btn-cancel-sub').style.display = 'block';
+  }
+
+  function cancelEditSub() {
+    editingSubId = null;
+    document.getElementById('sub-date').valueAsDate = new Date();
+    document.getElementById('sub-net').value = 'Ionity';
+    document.getElementById('sub-cost').value = '10.50';
+    document.getElementById('sub-heading').textContent = 'Log Monthly Subscription';
+    document.getElementById('btn-save-sub').textContent = 'Add Subscription Charge';
+    document.getElementById('btn-cancel-sub').style.display = 'none';
+  }
+
+  function saveSub() {
+    const date = document.getElementById('sub-date').value || new Date().toISOString().slice(0, 10);
+    const network = document.getElementById('sub-net').value;
     const cost = parseFloat(document.getElementById('sub-cost').value) || 0;
-    const date = new Date().toISOString().slice(0, 10);
-    subs.unshift({ id: Date.now(), date, network: net, cost });
+
+    if (editingSubId !== null) {
+      const idx = subs.findIndex(x => x.id === editingSubId);
+      if (idx !== -1) {
+        subs[idx] = { ...subs[idx], date, network, cost };
+      }
+      cancelEditSub();
+    } else {
+      subs.unshift({ id: Date.now(), date, network, cost });
+    }
+
+    subs.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    persist();
+    renderAll();
+  }
+
+  function deleteSub(id) {
+    if (editingSubId === id) cancelEditSub();
+    subs = subs.filter(x => x.id !== id);
     persist();
     renderAll();
   }
@@ -695,9 +772,13 @@
 
   function renderSessionRow(s) {
     const rate = s.kwh > 0 ? (s.cost / s.kwh).toFixed(2) : '0.00';
+    const isWaiting = s.status !== 'Received' && s.claim > 0;
     const statusBadge = s.status === 'Received'
       ? `<span class="badge received">Claimed £${s.claim.toFixed(2)}</span>`
-      : s.claim > 0 ? `<span class="badge waiting">Waiting £${s.claim.toFixed(2)}</span>` : '';
+      : isWaiting ? `<span class="badge waiting">Waiting £${s.claim.toFixed(2)}</span>` : '';
+    const paidBtn = isWaiting
+      ? `<button class="paid-btn" onclick="markClaimReceived(${s.id})">✓ Paid</button>`
+      : '';
     return `
       <div class="log-item">
         <div>
@@ -710,6 +791,7 @@
         <div style="text-align:right;">
           <div style="font-weight:700;">£${s.cost.toFixed(2)}</div>
           <div style="margin-top:4px;display:flex;gap:4px;justify-content:flex-end;">
+            ${paidBtn}
             <button class="icon-btn" onclick="editSession(${s.id})">✎</button>
             <button class="danger" onclick="deleteSession(${s.id})">✕</button>
           </div>
@@ -759,7 +841,48 @@
         <td>£${d.kwh > 0 ? (d.cost / d.kwh).toFixed(2) : '0.00'}</td>
       </tr>`).join('');
 
-    document.getElementById('sub-list').innerHTML = `Total Subscriptions Logged: <strong>£${totSubCost.toFixed(2)}</strong> (${subs.length} entries)`;
+    document.getElementById('sub-summary').innerHTML = `Total Subscriptions Logged: <strong>£${totSubCost.toFixed(2)}</strong> (${subs.length} entries)`;
+    document.getElementById('sub-list').innerHTML = subs.map(x => `
+      <div class="log-item">
+        <div>
+          <strong>${x.network}</strong>
+          <div style="font-size:0.78rem;color:var(--muted);">${x.date || 'No date'}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <strong style="margin-right:4px;">£${x.cost.toFixed(2)}</strong>
+          <button class="icon-btn" onclick="editSub(${x.id})">✎</button>
+          <button class="danger" onclick="deleteSub(${x.id})">✕</button>
+        </div>
+      </div>`).join('');
+
+    runQuery();
+  }
+
+  function applyPreset(type) {
+    resetQuery(false);
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const iso = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
+
+    if (type === 'this-month') {
+      const y = now.getFullYear(), m = now.getMonth() + 1;
+      const lastDay = new Date(y, m, 0).getDate();
+      document.getElementById('q-from').value = iso(y, m, 1);
+      document.getElementById('q-to').value = iso(y, m, lastDay);
+    } else if (type === 'last-month') {
+      const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const y = prev.getFullYear(), m = prev.getMonth() + 1;
+      const lastDay = new Date(y, m, 0).getDate();
+      document.getElementById('q-from').value = iso(y, m, 1);
+      document.getElementById('q-to').value = iso(y, m, lastDay);
+    } else if (type === 'tax-year') {
+      const y = now.getFullYear();
+      const startYear = (now.getMonth() > 3 || (now.getMonth() === 3 && now.getDate() >= 6)) ? y : y - 1;
+      document.getElementById('q-from').value = iso(startYear, 4, 6);
+      document.getElementById('q-to').value = iso(startYear + 1, 4, 5);
+    } else if (type === 'waiting') {
+      document.getElementById('q-status').value = 'Waiting';
+    }
     runQuery();
   }
 
@@ -803,13 +926,13 @@
     listEl.innerHTML = filteredSessions.map(renderSessionRow).join('') || '<p style="color:var(--muted);font-size:0.85rem;">No matching sessions found.</p>';
   }
 
-  function resetQuery() {
+  function resetQuery(trigger = true) {
     document.getElementById('q-text').value = '';
     document.getElementById('q-net').value = '';
     document.getElementById('q-status').value = '';
     document.getElementById('q-from').value = '';
     document.getElementById('q-to').value = '';
-    runQuery();
+    if (trigger) runQuery();
   }
 
   function exportFilteredCSV() {
@@ -935,6 +1058,7 @@
     if (confirm('Delete all stored sessions and subscriptions?')) {
       sessions = []; subs = [];
       cancelEdit();
+      cancelEditSub();
       persist(); renderAll();
     }
   }
